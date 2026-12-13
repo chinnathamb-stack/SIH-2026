@@ -14,6 +14,47 @@
 const fs = require('fs');
 const path = require('path');
 
+const PRODUCT_IS_HINTS = [
+  { pattern: /\b(kettle|water heater|liquid heating|tea maker)\b/i, codes: ['is302215', 'is3021'] },
+  { pattern: /\b(drinking water|bottled water|packaged water|ro water|mineral water)\b/i, codes: ['is14543'] },
+  { pattern: /\b(lithium|battery|power bank|cell)\b/i, codes: ['is16046'] },
+  { pattern: /\b(helmet|two-wheeler|motorcycle helmet|protective helmet)\b/i, codes: ['is4151'] },
+  { pattern: /\b(led|luminaire|lamp|bulb|lighting)\b/i, codes: ['is10322', 'is16102'] },
+  { pattern: /\b(mobile|phone|smartphone|laptop|adapter|charger|it goods|electronics)\b/i, codes: ['is13252', 'is16046', 'is16333', 'is616'] },
+  { pattern: /\b(toy|toys|plush)\b/i, codes: ['is9873'] },
+  { pattern: /\b(solar|pv|photovoltaic)\b/i, codes: ['is14286'] },
+  { pattern: /\b(pressure cooker|cooker)\b/i, codes: ['is2347', 'is12258'] },
+  { pattern: /\b(gold|jewellery|hallmark|huid)\b/i, codes: ['is1417', 'is1418'] }
+];
+
+function extractIsAliases(input = '') {
+  const text = String(input || '').toLowerCase();
+  const aliases = new Set();
+
+  // Match IS codes with optional parts and year suffixes, e.g. "IS 14543:2024", "IS 16046 (Part 1 & 2): 2018", "IS 302-2-15"
+  const matches = text.match(/\bis\s*\/?\s*(?:iec\s*)?\d+(?:-\d+)*(?:\s*\([^)]*\))?(?:\s*(?:part|pt)\s*\d+)?(?:\s*:\s*\d{4})?/gi) || [];
+  for (const m of matches) {
+    // Strip trailing :YYYY and parenthetical (Part ...)
+    const base = m
+      .replace(/:\s*\d{4}/g, '')
+      .replace(/\([^)]*\)/g, '')
+      .replace(/\b(?:part|pt)\s*\d+\b/gi, '')
+      .replace(/\biec\b/gi, '')
+      .trim();
+    const compact = base.replace(/[^a-z0-9]/g, '');
+    if (compact.length >= 4) {
+      aliases.add(compact);
+    }
+    // Also add primary numeric segment e.g. is302 from is302215? Only keep full hyphenated base + first number if multi-part like is10322-5-1 -> is10322
+    const headMatch = base.match(/^is\s*\/?\s*(\d+)/i);
+    if (headMatch && headMatch[1].length >= 4) {
+      aliases.add(`is${headMatch[1]}`);
+    }
+  }
+
+  return Array.from(aliases);
+}
+
 class BISDatabase {
   constructor(dataDir = path.join(__dirname, 'data')) {
     this.dataDir = dataDir;
@@ -103,12 +144,37 @@ class BISDatabase {
   }
 
   /**
+   * Find an Indian Standard by normalized IS number or ID
+   */
+  findStandardByNumber(isNumber = '') {
+    const raw = decodeURIComponent(String(isNumber || '')).toLowerCase().trim();
+    if (!raw) return null;
+
+    const direct = this.standards.find(
+      s => s.is_number.toLowerCase().includes(raw) || s.id.toLowerCase() === raw
+    );
+    if (direct) return direct;
+
+    const targetAliases = extractIsAliases(raw);
+    if (targetAliases.length === 0) return null;
+
+    return this.standards.find(s => {
+      const stdAliases = extractIsAliases(s.is_number);
+      return targetAliases.some(a => stdAliases.includes(a));
+    }) || null;
+  }
+
+  /**
    * Search Indian Standards
    */
   searchStandards(query = '', category = '', status = '') {
     const q = query.toLowerCase().trim();
+    const qAliases = this.resolveQueryToIsAliases(q);
     return this.standards.filter(std => {
-      const matchQ = !q || 
+      const stdAliases = extractIsAliases(std.is_number);
+      const aliasMatch = qAliases.length > 0 && qAliases.some(a => stdAliases.includes(a));
+
+      const matchQ = !q || aliasMatch ||
         std.is_number.toLowerCase().includes(q) ||
         std.title.toLowerCase().includes(q) ||
         std.scope.toLowerCase().includes(q) ||
@@ -121,15 +187,56 @@ class BISDatabase {
   }
 
   /**
-   * Search Laboratories by city, state, or standard
+   * Resolve query text to matching IS code aliases (via direct IS parsing, standards catalog, and product hints)
+   */
+  resolveQueryToIsAliases(text = '') {
+    const aliases = new Set(extractIsAliases(text));
+    const low = String(text || '').toLowerCase().trim();
+    if (!low) return [];
+
+    // Check product names in standards catalog
+    for (const std of this.standards) {
+      const prodMatch = std.product_names && std.product_names.some(
+        p => low.includes(p.toLowerCase()) || p.toLowerCase().includes(low)
+      );
+      if (prodMatch) {
+        extractIsAliases(std.is_number).forEach(a => aliases.add(a));
+      }
+    }
+
+    // Check extended product hints (e.g. LED Luminaire, Mobile Phone)
+    for (const hint of PRODUCT_IS_HINTS) {
+      if (hint.pattern.test(low)) {
+        hint.codes.forEach(c => aliases.add(c));
+      }
+    }
+
+    return Array.from(aliases);
+  }
+
+  /**
+   * Search Laboratories by city, state, product, scheme, or standard
    */
   searchLaboratories(query = '', state = '', standard = '') {
     const q = query.toLowerCase().trim();
     const st = state.toLowerCase().trim();
     const std = standard.toLowerCase().trim();
 
+    const qAliases = this.resolveQueryToIsAliases(q);
+    const stdAliases = this.resolveQueryToIsAliases(std);
+
+    const isMsmeOrSchemeQuery = /\b(msme|50%|udyam|concession|scheme\s*i\b|scheme\s*1\b|isi\b|isi mark)/i.test(q);
+    const isCrsSchemeQuery = /\b(scheme\s*ii\b|scheme\s*2\b|crs\b|r-number|meity)/i.test(q);
+
     return this.laboratories.filter(lab => {
-      const matchQ = !q ||
+      const labAliases = lab.scopes.flatMap(s => extractIsAliases(s));
+
+      const qAliasMatch = qAliases.length > 0 && qAliases.some(a => labAliases.includes(a));
+      const schemeMatch =
+        (isMsmeOrSchemeQuery && /(bis|national|regional|branch|central)/i.test(`${lab.name} ${lab.category}`)) ||
+        (isCrsSchemeQuery && lab.scopes.some(s => /16046|13252|14286|616|10322|16102|crs/i.test(s)));
+
+      const matchQ = !q || qAliasMatch || schemeMatch ||
         lab.name.toLowerCase().includes(q) ||
         lab.lab_code.toLowerCase().includes(q) ||
         (lab.category && lab.category.toLowerCase().includes(q)) ||
@@ -138,7 +245,9 @@ class BISDatabase {
         lab.scopes.some(s => s.toLowerCase().includes(q));
 
       const matchState = !st || lab.state.toLowerCase().includes(st) || lab.district.toLowerCase().includes(st);
-      const matchStd = !std || lab.scopes.some(s => s.toLowerCase().includes(std));
+
+      const stdAliasMatch = stdAliases.length > 0 && stdAliases.some(a => labAliases.includes(a));
+      const matchStd = !std || stdAliasMatch || lab.scopes.some(s => s.toLowerCase().includes(std));
 
       return matchQ && matchState && matchStd;
     });

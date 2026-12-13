@@ -132,7 +132,7 @@
     "version": "2018 / IEC 62133-2: 2017",
     "status": "Active / Mandatory",
     "category": "Electronics & IT Goods (CRS)",
-    "product_names": ["lithium battery", "lithium-ion cell", "power bank", "mobile phone battery", "ev battery cell", "rechargeable battery pack"],
+    "product_names": ["lithium battery", "lithium-ion battery", "lithium ion battery", "li-ion battery", "lithium-ion cell", "power bank", "mobile phone battery", "ev battery cell", "rechargeable battery pack"],
     "scheme": "Compulsory Registration Scheme (CRS) - Scheme II",
     "mandatory_order": "MeitY Compulsory Registration Order (CRO)",
     "scope": "Specifies requirements and tests for the safe operation of portable sealed secondary lithium cells and batteries containing non-acid electrolyte, under intended use and reasonably foreseeable misuse.",

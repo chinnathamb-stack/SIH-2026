@@ -129,6 +129,23 @@ class ComplianceDashboard {
         `).join('')}
       </div>
 
+      <!-- Matched BIS-Recognized Laboratories -->
+      <div style="display: flex; justify-content: space-between; align-items: center; margin: 20px 0 8px 0;">
+        <h4 style="font-size: 14px; font-weight: 700; color: var(--text-primary); margin: 0;">3. BIS-Recognized Testing Laboratories (${(data.laboratories || []).length} Matched)</h4>
+        <button type="button" class="btn-secondary" id="openMatchedLabsBtn" style="font-size: 11.5px; padding: 4px 10px;">Open in Lab Finder (LIMS) →</button>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        ${(data.laboratories || []).slice(0, 4).map(lab => `
+          <div style="background: var(--bg-secondary); padding: 10px 14px; border-radius: var(--radius-sm); border-left: 3px solid #10b981; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <div>
+              <strong style="font-size: 13px; color: var(--text-primary);">${lab.name}</strong>
+              <div style="font-size: 11.5px; color: var(--text-muted);">${lab.lab_code} • ${lab.district}, ${lab.state} • 📞 ${lab.contact?.phone || ''}</div>
+            </div>
+            <span class="scope-pill">${lab.status || 'NABL Accredited'}</span>
+          </div>
+        `).join('')}
+      </div>
+
       <!-- Official Application Deep Links -->
       <div style="margin-top: 20px; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.2); padding: 14px; border-radius: var(--radius-md);">
         <strong style="font-size: 13px; color: #60a5fa;">Official Application Portal:</strong>
@@ -160,6 +177,19 @@ class ComplianceDashboard {
     const exportBtn = this.displayEl.querySelector('#exportPlanBtn');
     if (exportBtn) {
       exportBtn.addEventListener('click', () => this.exportPlanJSON());
+    }
+
+    // Open in Lab Finder button
+    const openLabsBtn = this.displayEl.querySelector('#openMatchedLabsBtn');
+    if (openLabsBtn) {
+      openLabsBtn.addEventListener('click', () => {
+        window.app.switchView('labsView');
+        const labInput = document.getElementById('labSearchInput');
+        if (labInput) {
+          labInput.value = profile.applicable_is || name;
+          labInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      });
     }
   }
 

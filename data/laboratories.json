@@ -17,7 +17,8 @@
       "IS 14543 (Packaged Drinking Water Microbiological & Chemical)",
       "IS 4151 (Protective Helmets Impact & Retention)",
       "IS 2347 (Domestic Pressure Cookers Hydrostatic Proof Test)",
-      "IS 9873 (Toy Safety Mechanical, Chemical & Flammability)"
+      "IS 9873 (Toy Safety Mechanical, Chemical & Flammability)",
+      "IS 10322 / IS 16102 (LED Luminaires & Self-Ballasted LED Lamps)"
     ]
   },
   {
@@ -38,7 +39,9 @@
       "IS 16046 (Lithium-ion Cells & Battery Packs)",
       "IS 14286 (Solar PV Modules Environmental & Electrical)",
       "IS 4151 (Two-Wheeler Helmets)",
-      "IS 1418 (Gold Assaying & Fire Assay)"
+      "IS 1418 (Gold Assaying & Fire Assay)",
+      "IS 10322 / IS 16102 (LED Luminaires & Lamps under CRS)",
+      "IS 13252-1 / IS 16333-3 (Mobile Phones & IT Equipment under CRS)"
     ]
   },
   {
@@ -336,9 +339,11 @@
     "contact": { "phone": "+91-11-26386219", "email": "ertlnorth@stqc.gov.in" },
     "scopes": [
       "IS 13252-1 (Information Technology Equipment Safety under BIS CRS)",
+      "IS 16333-3 (Mobile Phone Indian Language Support & Safety under CRS)",
       "IS 16046 (Lithium-ion Cells & Battery Packs for Mobile Phones & Laptops)",
       "IS 616 (Audio, Video and Similar Electronic Apparatus Safety)",
       "IS 302-2-15 (Household Liquid Heating Appliances Electrical Safety)",
+      "IS 10322 / IS 16102 (LED Luminaires & Self-Ballasted LED Lamps under CRS)",
       "IS 14286 (Solar PV Inverters & Balance of System Electronics)"
     ]
   },

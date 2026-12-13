@@ -76,6 +76,16 @@ function makeHttpsRequest(urlStr, method = 'POST', data = null, headers = {}) {
   });
 }
 
+const GREETINGS_BY_LANG = {
+  en: 'Hi! How can I assist you?',
+  hi: 'नमस्ते! मैं आपकी किस प्रकार सहायता कर सकता हूँ?',
+  ta: 'வணக்கம்! நான் உங்களுக்கு எவ்வாறு உதவ முடியும்?',
+  te: 'నమస్కారం! నేను మీకు ఎలా సహాయపడగలను?',
+  bn: 'নমস্কার! আমি আপনাকে কীভাবে সাহায্য করতে পারি?',
+  mr: 'नमस्कार! मी तुम्हाला कशी मदत करू शकतो?',
+  gu: 'નમસ્તે! હું તમને કેવી રીતે મદદ કરી શકું?'
+};
+
 class BISKnowledgeEngine {
   constructor(standards = [], laboratories = [], services = [], knowledgeBase = {}, onlineInfo = null) {
     this.standards = Array.isArray(standards) ? standards : [];
@@ -85,18 +95,117 @@ class BISKnowledgeEngine {
     this.onlineInfo = onlineInfo || null;
   }
 
+  isGreeting(query) {
+    const q = (query || '').toLowerCase().trim();
+    if (!q) return false;
+
+    const greetingMatch = q.match(/^(hi|hello|hey|namaste|namaskar|vanakkam|pranam|good\s+morning|good\s+afternoon|good\s+evening|hi\s+there|hello\s+there|hey\s+there|greetings|hola)\b/i);
+    if (greetingMatch) {
+      const remainder = q.slice(greetingMatch[0].length).replace(/^[,\.\-!\?\s]+/, '').trim();
+      if (!remainder || (/^(there|sir|mam|madam|team|bot|assistant|all|friend|bis|assistx)\b/i.test(remainder) && remainder.split(/\s+/).length <= 2)) {
+        return true;
+      }
+      return false;
+    }
+    return false;
+  }
+
+  isHelp(query) {
+    const q = (query || '').toLowerCase().trim();
+    if (!q) return false;
+    return /^(help|how\s+to\s+use|who\s+are\s+you|what\s+can\s+you\s+do|capabilities|about\s+you|what\s+is\s+this|guide\s+me)\b/i.test(q) && q.split(/\s+/).length <= 6;
+  }
+
+  async buildGreetingResponse(conversation_id, language = 'en') {
+    const lang = (language || 'en').toLowerCase();
+    let answer = GREETINGS_BY_LANG[lang] || GREETINGS_BY_LANG.en;
+
+    if (!GREETINGS_BY_LANG[lang] && lang !== 'en') {
+      try {
+        answer = await translateText(answer, lang);
+      } catch (e) {
+        console.warn('Greeting translation error:', e);
+      }
+    }
+
+    return {
+      conversation_id,
+      message_id: 'msg_' + Math.random().toString(36).substring(2, 9),
+      answer,
+      citations: [],
+      related_standards: [],
+      suggested_followups: [],
+      confidence: 'HIGH',
+      model_used: 'bis-greeting-engine',
+      disclaimer: 'Official Bureau of Indian Standards AI Compliance Assistant.'
+    };
+  }
+
+  async buildHelpResponse(conversation_id, language = 'en') {
+    let answer = `🔍 **BIS AssistX Quick Help & User Guide**\n\n` +
+      `**BIS AssistX** provides regulatory intelligence directly grounded in official BIS gazettes and Indian Standards:\n\n` +
+      `- **Product Search:** Type any product name (e.g. *"I want to make an Electric Kettle"* or *"LED Bulb"*) to generate an automated compliance roadmap, test matrix, and laboratory options.\n` +
+      `- **Standards Explorer:** Search any IS number (e.g. *"IS 302"*, *"IS 14543"*, *"IS 16046"*) to view official clauses, safety limits, and Quality Control Orders.\n` +
+      `- **LIMS Lab Locator:** Search labs by state or testing capability (e.g. *"Labs in Chennai"* or *"Packaged water testing labs"*).\n` +
+      `- **Certification Schemes:** Learn the difference between Scheme-I (ISI Mark) and Scheme-II (CRS), required documents, and audit procedures.\n` +
+      `- **Regional Languages & Voice:** Use the top bar to switch between 7 Indian languages or tap the microphone icon to speak.\n\n` +
+      `👉 Type any product name or click a prompt below to begin:`;
+
+    if (language && language !== 'en') {
+      try {
+        answer = await translateText(answer, language);
+      } catch (e) {
+        console.warn('Help translation error:', e);
+      }
+    }
+
+    return {
+      conversation_id,
+      message_id: 'msg_' + Math.random().toString(36).substring(2, 9),
+      answer,
+      citations: [],
+      related_standards: [],
+      suggested_followups: [
+        'Electric Kettle (IS 302-2-15)',
+        'Packaged Drinking Water (IS 14543)',
+        'Lithium-ion Battery (IS 16046)',
+        'Protective Helmets (IS 4151)',
+        'How to apply for ISI Mark on Manakonline',
+        'MSME 50% Fee Concession'
+      ],
+      confidence: 'HIGH',
+      model_used: 'bis-help-engine',
+      disclaimer: 'Official Bureau of Indian Standards AI Compliance Assistant.'
+    };
+  }
+
   findRelevantEvidence(query) {
-    const q = (query || '').toLowerCase();
+    const q = (query || '').toLowerCase().trim();
+    if (!q || this.isGreeting(q) || this.isHelp(q)) {
+      return [];
+    }
+
     const evidence = [];
 
     // 1. Search standards
     for (const std of this.standards) {
-      const isMatch = (std.is_number && q.includes(std.is_number.toLowerCase().replace(/[^a-z0-9]/g, ''))) ||
-        (std.title && std.title.toLowerCase().split(' ').some(w => w.length > 3 && q.includes(w))) ||
-        (std.product_names && std.product_names.some(p => q.includes(p.toLowerCase()) || p.toLowerCase().includes(q))) ||
-        (std.scope && std.scope.toLowerCase().split(' ').filter(w => w.length > 4).some(w => q.includes(w)));
+      const isClean = (std.is_number || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const qClean = q.replace(/[^a-z0-9]/g, '');
+      const isNumMatch = isClean && isClean.length >= 4 && qClean.includes(isClean);
 
-      if (isMatch) {
+      const titleMatch = std.title && std.title.toLowerCase().split(/\s+/).some(w => w.length >= 4 && q.split(/\s+/).includes(w));
+
+      const productMatch = std.product_names && std.product_names.some(p => {
+        const pl = p.toLowerCase();
+        if (q.includes(pl)) return true;
+        const pWords = pl.split(/[\s,\.\-]+/).filter(w => w.length >= 4);
+        const qWords = q.split(/[\s,\.\?!]+/).filter(w => w.length >= 4);
+        return qWords.some(qw => pWords.includes(qw));
+      });
+
+      const scopeMatch = std.scope && q.split(/\s+/).some(w => w.length >= 5 && std.scope.toLowerCase().includes(w));
+
+      if (isNumMatch || titleMatch || productMatch || scopeMatch) {
         let excerpt = std.scope || std.title;
         if (std.test_parameters && std.test_parameters.length > 0) {
           excerpt += ' | Key Tests: ' + std.test_parameters.slice(0, 4).map(t => `${t.name} (${t.clause || ''}: ${t.limit || ''})`).join('; ');
@@ -166,14 +275,20 @@ class BISKnowledgeEngine {
 
   detectProductAndStandard(query) {
     const q = (query || '').toLowerCase().trim();
-    if (!q) return null;
+    if (!q || this.isGreeting(q) || this.isHelp(q)) return null;
 
     for (const std of this.standards) {
       // 1. IS number match
       const isRaw = (std.is_number || '').toLowerCase();
       const isClean = isRaw.replace(/[^a-z0-9]/g, '');
       const qClean = q.replace(/[^a-z0-9]/g, '');
-      if (isClean && qClean.includes(isClean)) {
+      if (isClean && isClean.length >= 4 && qClean.includes(isClean)) {
+        return { standard: std, matchedProduct: std.product_names?.[0] || std.title };
+      }
+
+      // Also check standard number base (e.g. "is 302" or "is 14543")
+      const isNumBase = isRaw.split(/[:\(]/)[0].trim().replace(/[^a-z0-9]/g, '');
+      if (isNumBase && isNumBase.length >= 5 && qClean.includes(isNumBase)) {
         return { standard: std, matchedProduct: std.product_names?.[0] || std.title };
       }
 
@@ -181,16 +296,26 @@ class BISKnowledgeEngine {
       if (std.product_names && Array.isArray(std.product_names)) {
         for (const p of std.product_names) {
           const pLow = p.toLowerCase();
-          if (q.includes(pLow) || (pLow.length >= 3 && q.split(/[\s,\.\?!]+/).some(w => w === pLow || pLow.includes(w)))) {
+          // Exact product phrase match in query:
+          if (q.includes(pLow)) {
             return { standard: std, matchedProduct: p };
+          }
+          // Exact keyword match for multi-character product terms (length >= 4):
+          const pWords = pLow.split(/[\s,\.\-]+/).filter(w => w.length >= 4);
+          const qWords = q.split(/[\s,\.\?!]+/).filter(w => w.length >= 4);
+          for (const qw of qWords) {
+            if (pWords.some(pw => pw === qw)) {
+              return { standard: std, matchedProduct: p };
+            }
           }
         }
       }
 
-      // 3. Title keywords
+      // 3. Title keywords (only words with length >= 5)
       if (std.title) {
-        const words = std.title.toLowerCase().split(/[\s,\.\?!]+/).filter(w => w.length > 4);
-        if (words.some(w => q.includes(w))) {
+        const words = std.title.toLowerCase().split(/[\s,\.\?!]+/).filter(w => w.length >= 5);
+        const qWords = q.split(/[\s,\.\?!]+/).filter(w => w.length >= 5);
+        if (qWords.some(qw => words.includes(qw))) {
           return { standard: std, matchedProduct: std.product_names?.[0] || std.title };
         }
       }
@@ -199,34 +324,154 @@ class BISKnowledgeEngine {
     return null;
   }
 
+  findExtendedStandard(query = '') {
+    const q = (query || '').toLowerCase();
+    const catalog = [
+      {
+        match: /\b(led|luminaire|lamp|bulb|lighting)\b/i,
+        is_number: 'IS 10322-5-1: 2017 / IS 16102',
+        title: 'Luminaires & Self-Ballasted LED Lamps for General Lighting Services - Safety Requirements',
+        category: 'Electrical & Electronics (CRS)',
+        scheme: 'Compulsory Registration Scheme (CRS) - Scheme II',
+        mandatory_order: 'MeitY Electronics and Information Technology Goods (Requirement for Compulsory Registration) Order',
+        key_requirements: [
+          'Electric strength and insulation resistance per IS 10322',
+          'Thermal endurance & abnormal operation protection',
+          'Photobiological safety and creepage/clearance distances',
+          'BIS CRS Standard Mark with unique R-Number on product & packaging'
+        ],
+        key_tests: [
+          'Dielectric Strength & Leakage Current Test',
+          'Thermal Endurance & Humidity Resistance Test',
+          'Abnormal Operation & Fault Condition Test',
+          'Photometric & Lumen Maintenance Check'
+        ]
+      },
+      {
+        match: /\b(mobile|phone|smartphone|handset)\b/i,
+        is_number: 'IS 13252-1: 2010 / IS 16333-3',
+        title: 'Information Technology Equipment Safety & Mobile Phone Indian Language Support Requirements',
+        category: 'Electronics & IT Goods (CRS)',
+        scheme: 'Compulsory Registration Scheme (CRS) - Scheme II',
+        mandatory_order: 'MeitY Compulsory Registration Order (CRO)',
+        key_requirements: [
+          'Electrical safety & dielectric isolation per IS 13252 (Part 1) / IEC 60950-1',
+          'Indian language text input & readability support per IS 16333 (Part 3)',
+          'Battery safety compliance under IS 16046 (Part 2)',
+          'BIS CRS Standard Mark with R-Number and SAR disclosure'
+        ],
+        key_tests: [
+          'Impulse & Electric Strength Test (IS 13252-1)',
+          'Heating & Thermal Limits Verification',
+          'Abnormal Operation & Component Fault Test',
+          '22 Official Indian Language Support Check (IS 16333-3)'
+        ]
+      },
+      {
+        match: /\b(cable|wire|pvc cable)\b/i,
+        is_number: 'IS 694: 2010',
+        title: 'Polyvinyl Chloride Insulated Unsheathed and Sheathed Cables/Cords for Working Voltages up to 1100V',
+        category: 'Electrical & Electronics',
+        scheme: 'Scheme I (Mandatory ISI Mark Certification)',
+        mandatory_order: 'Electrical Wires, Cables, Appliances and Protection Devices (Quality Control) Order',
+        key_requirements: [
+          'Conductor resistance and annealing compliance per IS 8130',
+          'PVC insulation thickness, tensile strength, and elongation',
+          'Flame retardance and high-voltage spark testing',
+          'ISI Mark embossing/printing with CM/L number along cable length'
+        ],
+        key_tests: [
+          'Conductor DC Resistance Test',
+          'High Voltage Water Immersion & Spark Test',
+          'Insulation Tensile & Ageing Test',
+          'Flammability & Oxygen Index Test'
+        ]
+      },
+      {
+        match: /\b(cement|portland)\b/i,
+        is_number: 'IS 269: 2015',
+        title: 'Ordinary Portland Cement (33, 43 and 53 Grade) - Specification',
+        category: 'Construction & Infrastructure',
+        scheme: 'Scheme I (Mandatory ISI Mark Certification)',
+        mandatory_order: 'Cement (Quality Control) Order',
+        key_requirements: [
+          'Compressive strength (3-day, 7-day, 28-day) per grade',
+          'Initial and final setting time compliance',
+          'Chemical limits for Magnesia, Sulphuric Anhydride, and Chloride',
+          'Net mass 50 kg bag marking with ISI Mark & batch date'
+        ],
+        key_tests: [
+          'Compressive Strength Mortar Cube Test',
+          'Vicat Setting Time & Soundness (Le-Chatelier) Test',
+          'Fineness (Blaine Air Permeability) Test',
+          'Chemical Composition Analysis'
+        ]
+      },
+      {
+        match: /\b(steel|rebar|tmt|bar)\b/i,
+        is_number: 'IS 1786: 2008',
+        title: 'High Strength Deformed Steel Bars and Wires for Concrete Reinforcement (TMT)',
+        category: 'Metallurgy & Construction',
+        scheme: 'Scheme I (Mandatory ISI Mark Certification)',
+        mandatory_order: 'Steel and Steel Products (Quality Control) Order',
+        key_requirements: [
+          'Yield stress, tensile strength, and elongation per Fe415/Fe500/Fe550/Fe600 grade',
+          'Chemical limits on Carbon, Sulphur, and Phosphorus',
+          'Bend and rebend ductility performance',
+          'Permanent rolling mark with ISI Logo and CM/L code'
+        ],
+        key_tests: [
+          'Universal Testing Machine (UTM) Tensile & Yield Test',
+          'Bend & Rebend Ductility Test',
+          'Optical Emission Spectrometer Chemical Test',
+          'Nominal Mass per Metre Verification'
+        ]
+      }
+    ];
+
+    return catalog.find(item => item.match.test(q)) || null;
+  }
+
+  isCertificationProcessQuery(query) {
+    const q = (query || '').toLowerCase().trim();
+    if (!q) return false;
+    return /\b(what is bis|about bis|who is bis|explain bis|bureau of indian standards|certification process|isi mark process|isi certification|crs process|crs registration|how to apply for bis|how to get bis|how to get isi|bis process|bis scheme|scheme i|scheme ii|qco|hallmarking|manakonline)\b/i.test(q) || q === 'bis';
+  }
+
+  isBisRelatedQuery(query, detected = null, history = []) {
+    if (detected) return true;
+    const q = (query || '').toLowerCase().trim();
+    if (!q) return false;
+
+    const recentAssistantMsg = (history && Array.isArray(history))
+      ? history.slice().reverse().find(m => m.role === 'assistant' || m.role === 'model')
+      : null;
+    if (recentAssistantMsg && (recentAssistantMsg.text || '').toLowerCase().includes('what product are you manufacturing')) {
+      return true;
+    }
+
+    if (this.isCertificationProcessQuery(q)) return true;
+
+    return /\b(bis|isi|is\s*[:\-\/]?\s*\d{3,}|indian standard|quality control order|qco|crs|huid|hallmark|manakonline|lims|nabl|kys|conformity assessment|udyam|factory audit|marking fee|test report|compliance|manufactur|certif|licen[cs]e)\b/i.test(q);
+  }
+
   isMissingProductSpecification(query) {
     const q = (query || '').toLowerCase().trim();
     if (!q) return false;
 
+    // If greeting, help, or general BIS/certification explanation query, do not interrupt
+    if (this.isGreeting(q) || this.isHelp(q) || this.isCertificationProcessQuery(q)) {
+      return false;
+    }
+
     // If it matches a known product or standard, it's not missing
     if (this.detectProductAndStandard(query)) return false;
 
-    // If greeting, not missing
-    if (/^(hi|hello|hey|namaste|vanakkam|namaskar|pranam|good morning|good evening)\b/i.test(q)) {
-      return false;
-    }
-
-    // If asking "what is bis" definition, not missing
-    if (/^(what is bis|about bis|who is bis|explain bis|bureau of indian standards)\b/i.test(q) || q === 'bis') {
-      return false;
-    }
-
-    // Trigger words for certification/compliance/testing inquiry where product is omitted
+    // Trigger words for product-specific inquiry where product is omitted
     const broadTriggers = [
-      'certification', 'certify', 'certified',
-      'licence', 'license', 'licensing',
-      'isi mark', 'isi',
-      'testing', 'test requirement', 'tests',
-      'standards', 'standard',
-      'compliance', 'conformity',
-      'how to apply', 'process of', 'procedure',
-      'manufacturing', 'manufacturer', 'manufacture',
-      'qco', 'scheme i', 'scheme 1'
+      'my product', 'a product', 'this product',
+      'testing requirement', 'test requirement',
+      'manufacturing', 'manufacturer', 'manufacture'
     ];
 
     return broadTriggers.some(t => q.includes(t));
@@ -366,8 +611,21 @@ class BISKnowledgeEngine {
       `[Find Laboratory] [Certification Process] [View Standard]`;
   }
 
-  buildSystemPrompt(groundingEvidence, language) {
+  buildSystemPrompt(groundingEvidence, language, userPrompt = '', isBis = true) {
     const langFullName = LANGUAGE_NAMES[language] || language;
+    const languageMandate = (language && language !== 'en')
+      ? `Respond completely and naturally in ${langFullName} (${language}). Keep alphanumeric Indian Standard identifiers (e.g., IS 302-2-15:2009) untranslated.`
+      : `Respond in clear English. If the user writes in another language (such as Hindi, Tamil, Telugu, Bengali, Marathi, or Gujarati), reply naturally in the user's language.`;
+
+    if (!isBis) {
+      return `You are a friendly, intelligent, ChatGPT-style AI assistant inside BIS AssistX.
+Help the user with whatever general topic they ask (coding, explanations, math, writing, general knowledge, everyday questions) clearly, accurately, and naturally.
+Use clean Markdown formatting (short paragraphs, bullet points, tables, or fenced code blocks where useful).
+Do NOT force Bureau of Indian Standards (BIS) product cards or regulatory templates onto general non-BIS questions.
+
+LANGUAGE MANDATE:
+- ${languageMandate}`;
+    }
 
     let groundingContext = '';
     if (groundingEvidence && groundingEvidence.length > 0) {
@@ -378,19 +636,34 @@ class BISKnowledgeEngine {
         '\n--- END OF EVIDENCE ---\n';
     }
 
+    const isProcessOverview = this.isCertificationProcessQuery(userPrompt) && !this.detectProductAndStandard(userPrompt);
+    const processInstruction = isProcessOverview
+      ? `3. COMPLETE BIS & CERTIFICATION PROCESS EXPLANATION (PRIORITY FOR THIS QUERY):
+   - The user is asking for an explanation of BIS or the BIS certification process. Give a thorough, easy-to-follow explanation covering:
+     1) What BIS is (National Standards Body of India under BIS Act 2016)
+     2) Major certification schemes: Scheme I (ISI Mark), Scheme II (Compulsory Registration Scheme / CRS), Mandatory QCOs, and Gold Hallmarking (HUID)
+     3) Complete step-by-step Certification Process (Standard identification -> Online application on Manakonline -> Sample testing in BIS/NABL lab -> Factory inspection/audit & SIT verification -> Grant of Licence & Marking, plus 50% MSME/Startup fee concession)
+   - Use clear Markdown headings and numbered steps so it reads cleanly.`
+      : `3. GENERAL TOPIC & SCHEME INQUIRIES:
+   - For general BIS questions where no specific physical product is being manufactured (e.g. "What is BIS?", "What is ISI Mark?", "What is Hallmarking?"):
+     Format cleanly with clear explanation and step-by-step certification process, or use the structured card where appropriate.`;
+
     return `You are BIS Sahayak AI, the official intelligent assistant for the Bureau of Indian Standards (Govt of India).
 
 ${groundingContext}
 CORE CONVERSATIONAL AND STRUCTURAL PROTOCOLS:
 
+0. GREETINGS & CASUAL INTERACTION:
+   - If the user greets (e.g. "hi", "hello", "namaste", "good morning", "vanakkam"):
+     Reply warmly and concisely (e.g. "Hi! How can I assist you?").
+
 1. MULTI-TURN INCOMPLETE QUERY CLARIFICATION:
-   - If the user asks general or incomplete questions about BIS certification, ISI mark, testing, licensing, or compliance WITHOUT specifying which product they are manufacturing (e.g. "I want certification", "how do I get an ISI mark?", "what are testing requirements?", "tell me about compliance"):
-     DO NOT generate a long wall of text. Reply concisely with exactly:
+   - Only if the user asks to check or certify an unspecified physical product (e.g. "certify my product") without naming it and without asking about the general BIS process, ask concisely:
      "What product are you manufacturing?"
 
-2. STRUCTURED 8-PART OUTPUT FORMAT:
-   - When a product is identified or provided by the user (or follows the "What product are you manufacturing?" question):
-     You MUST start your response with:
+2. STRUCTURED 8-PART OUTPUT FORMAT (FOR PRODUCT & IS STANDARD QUERIES):
+   - When a product or specific IS standard is identified or provided by the user:
+     Start your response with:
      "Understood. I can help identify the relevant standard, testing requirements and BIS process."
 
      Followed immediately by this exact structured 8-part card:
@@ -438,26 +711,24 @@ Source: BIS
 ➡ NEXT STEP
 [Find Laboratory] [Certification Process] [View Standard]
 
-3. GENERAL TOPIC & SCHEME INQUIRIES:
-   - For general questions where no specific physical product is being manufactured (e.g. "What is BIS?", "What is ISI Mark?", "What is Hallmarking?"):
-     Format in this same structured manner with 🔍 TOPIC IDENTIFIED, 📘 APPLICABLE SCHEME / ACT, 📋 KEY PROVISIONS (✓), 🧪 TESTING (•), 🏭 LABORATORY, 📑 CERTIFICATION PATH (1-5), 📚 EVIDENCE, and ➡ NEXT STEP.
+${processInstruction}
 
 4. PRESERVE IDENTIFIERS:
    - Standard numbers like IS 302-2-15:2009, IS 14543:2024, IS 16046:2018, IS 4151:2020 MUST be preserved accurately without modification.
 
 5. LANGUAGE MANDATE:
-   - Respond in ${langFullName} (${language}). Maintain alphanumeric standard identifiers (e.g. IS 302-2-15) untranslated.`;
+   - ${languageMandate}`;
   }
 
-  async callGeminiLLM({ prompt, history = [], groundingEvidence = [], language = 'en', apiKey, aiModel = 'gemini-1.5-flash' }) {
+  async callGeminiLLM({ prompt, history = [], groundingEvidence = [], language = 'en', apiKey, aiModel = 'gemini-1.5-flash', isBis = true }) {
     if (!apiKey) return null;
-    const systemInstruction = this.buildSystemPrompt(groundingEvidence, language);
+    const systemInstruction = this.buildSystemPrompt(groundingEvidence, language, prompt, isBis);
     const model = (aiModel && aiModel.includes('gemini')) ? aiModel : 'gemini-1.5-flash';
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
 
     const contents = [];
     if (history && Array.isArray(history)) {
-      history.slice(-4).forEach(m => {
+      history.slice(-6).forEach(m => {
         contents.push({
           role: (m.role === 'assistant' || m.role === 'model') ? 'model' : 'user',
           parts: [{ text: m.text || m.content || '' }]
@@ -470,8 +741,8 @@ Source: BIS
       system_instruction: { parts: [{ text: systemInstruction }] },
       contents: contents,
       generationConfig: {
-        maxOutputTokens: 850,
-        temperature: 0.4
+        maxOutputTokens: 1100,
+        temperature: isBis ? 0.4 : 0.6
       }
     });
 
@@ -488,40 +759,32 @@ Source: BIS
     return null;
   }
 
-  async callGroqLLM({ prompt, history = [], groundingEvidence = [], language = 'en', apiKey, aiModel = null }) {
+  async callOpenAICompatibleLLM({ endpoint, models, prompt, history = [], groundingEvidence = [], language = 'en', apiKey, isBis = true }) {
     if (!apiKey) return null;
-    const systemPrompt = this.buildSystemPrompt(groundingEvidence, language);
+    const systemPrompt = this.buildSystemPrompt(groundingEvidence, language, prompt, isBis);
 
-    const messages = [
-      { role: 'system', content: systemPrompt }
-    ];
-
+    const messages = [{ role: 'system', content: systemPrompt }];
     if (history && Array.isArray(history) && history.length > 0) {
-      history.slice(-4).forEach(m => {
+      history.slice(-6).forEach(m => {
         messages.push({
           role: (m.role === 'assistant' || m.role === 'model') ? 'assistant' : 'user',
           content: m.text || m.content || ''
         });
       });
     }
-
     messages.push({ role: 'user', content: prompt });
 
-    const validCandidate = (aiModel && CANDIDATE_MODELS.includes(aiModel))
-      ? [aiModel, ...CANDIDATE_MODELS.filter(m => m !== aiModel)]
-      : CANDIDATE_MODELS;
-
-    for (const model of validCandidate) {
+    for (const model of models) {
       try {
         const payload = JSON.stringify({
-          model: model,
-          messages: messages,
-          max_tokens: 850,
-          temperature: 0.4
+          model,
+          messages,
+          max_tokens: 1100,
+          temperature: isBis ? 0.4 : 0.6
         });
 
         const res = await makeHttpsRequest(
-          'https://api.groq.com/openai/v1/chat/completions',
+          endpoint,
           'POST',
           payload,
           {
@@ -543,18 +806,57 @@ Source: BIS
           }
         }
       } catch (err) {
-        console.warn(`Groq model ${model} error:`, err.message || err);
+        console.warn(`LLM model ${model} error:`, err.message || err);
       }
     }
     return null;
   }
 
-  getOfflineAnswer(rawMsg, groundingEvidence = [], history = []) {
+  async callGroqLLM({ prompt, history = [], groundingEvidence = [], language = 'en', apiKey, aiModel = null, isBis = true }) {
+    const validCandidate = (aiModel && CANDIDATE_MODELS.includes(aiModel))
+      ? [aiModel, ...CANDIDATE_MODELS.filter(m => m !== aiModel)]
+      : CANDIDATE_MODELS;
+
+    return this.callOpenAICompatibleLLM({
+      endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+      models: validCandidate,
+      prompt,
+      history,
+      groundingEvidence,
+      language,
+      apiKey,
+      isBis
+    });
+  }
+
+  async callOpenAILLM({ prompt, history = [], groundingEvidence = [], language = 'en', apiKey, aiModel = 'gpt-4o-mini', isBis = true }) {
+    const models = aiModel && aiModel.startsWith('gpt-') ? [aiModel, 'gpt-4o-mini'] : ['gpt-4o-mini', 'gpt-4o'];
+    return this.callOpenAICompatibleLLM({
+      endpoint: 'https://api.openai.com/v1/chat/completions',
+      models,
+      prompt,
+      history,
+      groundingEvidence,
+      language,
+      apiKey,
+      isBis
+    });
+  }
+
+  getOfflineAnswer(rawMsg, groundingEvidence = [], history = [], isBis = true) {
     const q = rawMsg.toLowerCase().trim();
 
     // Check greetings
-    if (/^(hi|hello|hey|namaste|vanakkam|namaskar|pranam|good morning|good evening)\b/i.test(q)) {
-      return "Namaste! I am **BIS Sahayak AI**, your official assistant for the Bureau of Indian Standards (Govt of India). How can I assist you today with Indian Standards, ISI certification, lab testing, or compliance inquiries?";
+    if (this.isGreeting(q)) {
+      return 'Hi! How can I assist you?';
+    }
+
+    if (this.isHelp(q)) {
+      return "🔍 **BIS AssistX Capabilities Guide**\n\nI can chat with you on any general topic like ChatGPT, and also provide complete Bureau of Indian Standards (BIS) guidance—applicable IS codes, Scheme I (ISI Mark) & Scheme II (CRS) certification steps, required tests, and NABL-accredited laboratories.";
+    }
+
+    if (!isBis) {
+      return "I'm currently running in offline mode without a live AI model connection, so I can't generate live general-knowledge answers right now. Please connect an API key in AI Settings (or check the server's Groq connection), or ask me anything about **BIS standards, ISI/CRS certification, testing parameters, or laboratories**!";
     }
 
     // Multi-turn check: Did the assistant just ask "What product are you manufacturing?"
@@ -563,7 +865,7 @@ Source: BIS
       : null;
     const wasAskedProduct = recentAssistantMsg && (recentAssistantMsg.text || '').toLowerCase().includes('what product are you manufacturing');
 
-    // 1. If user answered after being asked for product, or directly provided product
+    // 1. If user provided a product or IS standard
     const detected = this.detectProductAndStandard(q);
     if (detected) {
       return this.formatStandardToStructuredResponse(detected.standard, detected.matchedProduct, true);
@@ -574,7 +876,42 @@ Source: BIS
       return this.formatGenericProductResponse(rawMsg, true);
     }
 
-    // 3. If query is broad / incomplete inquiry without naming a product
+    // 3. If query explicitly asks about BIS or its certification process, give complete explanation & steps
+    if (this.isCertificationProcessQuery(q)) {
+      return `🔍 TOPIC IDENTIFIED\n` +
+        `Bureau of Indian Standards (BIS) & Complete Certification Process\n\n` +
+        `📘 APPLICABLE REGULATION & ACT\n` +
+        `Bureau of Indian Standards Act, 2016 & Conformity Assessment Regulations, 2018\n` +
+        `BIS is the National Standards Body of India (under the Ministry of Consumer Affairs, Food & Public Distribution) responsible for formulating Indian Standards (IS), product certification, hallmarking, and laboratory testing.\n\n` +
+        `📋 KEY REQUIREMENTS & CERTIFICATION SCHEMES\n` +
+        `✓ Scheme I (ISI Mark): Mandatory/voluntary factory-based product certification for electrical, food, steel, cement, helmets, and QCO-covered goods\n` +
+        `✓ Scheme II (CRS - Compulsory Registration Scheme): Self-declaration + BIS lab testing for Electronics & IT goods (e.g., batteries, adapters, LEDs, phones) issuing an R-Number\n` +
+        `✓ Quality Control Orders (QCO): Central Government mandates making BIS certification compulsory before manufacturing or importing notified goods\n` +
+        `✓ Hallmarking (HUID): Mandatory 6-digit alphanumeric purity verification for gold jewellery\n` +
+        `✓ In-house Testing & SIT: Factory must maintain calibrated lab equipment and follow the Scheme of Inspection and Testing\n` +
+        `✓ MSME 50% Concession: Micro, Small & Medium Enterprises and Startups with Udyam registration receive a 50% concession on marking and application fees\n\n` +
+        `🧪 REQUIRED TESTING\n` +
+        `• Pre-licence Type Testing of product samples at a BIS-recognized or NABL-accredited laboratory\n` +
+        `• In-house routine quality control testing per Indian Standard clauses\n` +
+        `• Factory inspection and test witnessing by BIS Inspecting Officer (for Scheme I)\n` +
+        `• Post-licence market surveillance sample verification\n\n` +
+        `🏭 LABORATORY\n` +
+        `Select a BIS-recognized Central/Regional Lab or NABL-accredited testing laboratory via the LIMS Laboratory Finder\n\n` +
+        `📑 CERTIFICATION PATH\n` +
+        `1. Identify the applicable Indian Standard (IS code) and check mandatory QCO status on Know Your Standard (KYS)\n` +
+        `2. Prepare manufacturing setup, in-house testing equipment, and technical documentation (or test sample directly for CRS Scheme II)\n` +
+        `3. Submit sample testing request to a BIS-recognized / NABL lab and obtain the official test report\n` +
+        `4. Apply online via the Manakonline portal (Form-V for ISI Mark / Form-I for CRS) with test report, factory layout, and fees\n` +
+        `5. Complete BIS factory audit (Scheme I) and receive Grant of Licence (CM/L number or R-Number) to affix the BIS Standard Mark\n\n` +
+        `📚 EVIDENCE\n` +
+        `Standard: BIS Act 2016 & Conformity Assessment Regulations 2018\n` +
+        `Source: BIS\n` +
+        `[View source / standard]\n\n` +
+        `➡ NEXT STEP\n` +
+        `[Find Laboratory] [Certification Process] [View Standard]`;
+    }
+
+    // 4. If query is incomplete product inquiry without naming a product
     if (this.isMissingProductSpecification(q)) {
       return "What product are you manufacturing?";
     }
@@ -738,8 +1075,22 @@ Source: BIS
       };
     }
 
-    // Step 1: Detect if query is incomplete without a product
-    const isMissingProduct = this.isMissingProductSpecification(rawMsg);
+    // Step 0: Check if query is a greeting
+    if (this.isGreeting(rawMsg)) {
+      return await this.buildGreetingResponse(conversation_id, language);
+    }
+
+    // Step 0.1: Check if query is general help / capabilities
+    if (this.isHelp(rawMsg)) {
+      return await this.buildHelpResponse(conversation_id, language);
+    }
+
+    // Step 1: Classify whether query is BIS-related or general ChatGPT-style chat
+    const detected = this.detectProductAndStandard(rawMsg);
+    const isBis = this.isBisRelatedQuery(rawMsg, detected, history);
+
+    // Step 1.1: Detect if query is an ambiguous product request missing the product name
+    const isMissingProduct = isBis && this.isMissingProductSpecification(rawMsg);
     const recentAssistantMsg = (history && Array.isArray(history))
       ? history.slice().reverse().find(m => m.role === 'assistant' || m.role === 'model')
       : null;
@@ -768,13 +1119,10 @@ Source: BIS
       };
     }
 
-    // Step 2: Retrieve official grounding evidence from database
-    const groundingEvidence = this.findRelevantEvidence(rawMsg);
+    // Step 2: Retrieve official grounding evidence only for BIS queries
+    const groundingEvidence = isBis ? this.findRelevantEvidence(rawMsg) : [];
 
-    // Step 3: Check if offline instant standard match is available
-    const detected = this.detectProductAndStandard(rawMsg);
-
-    // Step 4: Determine API credentials
+    // Step 3: Determine API credentials
     const isBuiltin = !custom_provider || custom_provider === 'builtin';
     const serverGroqKey = process.env.GROQ_API_KEY || GROQ_DEFAULT_API_KEY;
 
@@ -789,14 +1137,32 @@ Source: BIS
           groundingEvidence,
           language,
           apiKey: custom_api_key.trim(),
-          aiModel: ai_model || 'gemini-1.5-flash'
+          aiModel: ai_model || 'gemini-1.5-flash',
+          isBis
         });
       } catch (err) {
         console.warn('Gemini LLM call failed:', err.message);
       }
     }
 
-    // B. Groq
+    // B. OpenAI
+    if (!llmResult && custom_provider === 'openai' && custom_api_key && custom_api_key.trim()) {
+      try {
+        llmResult = await this.callOpenAILLM({
+          prompt: rawMsg,
+          history,
+          groundingEvidence,
+          language,
+          apiKey: custom_api_key.trim(),
+          aiModel: ai_model || 'gpt-4o-mini',
+          isBis
+        });
+      } catch (err) {
+        console.warn('OpenAI LLM call failed:', err.message);
+      }
+    }
+
+    // C. Groq (builtin or custom)
     if (!llmResult) {
       const groqKey = (!isBuiltin && custom_api_key && custom_api_key.trim())
         ? custom_api_key.trim()
@@ -810,7 +1176,8 @@ Source: BIS
             groundingEvidence,
             language,
             apiKey: groqKey,
-            aiModel: ai_model
+            aiModel: ai_model,
+            isBis
           });
         } catch (err) {
           console.warn('Groq LLM call failed:', err.message);
@@ -827,12 +1194,12 @@ Source: BIS
       modelUsed = llmResult.modelUsed;
     } else {
       let fallbackText = '';
-      if (detected) {
+      if (isBis && detected) {
         fallbackText = this.formatStandardToStructuredResponse(detected.standard, detected.matchedProduct, true);
-      } else if (wasAskedProduct) {
+      } else if (isBis && wasAskedProduct) {
         fallbackText = this.formatGenericProductResponse(rawMsg, true);
       } else {
-        fallbackText = this.getOfflineAnswer(rawMsg, groundingEvidence, history);
+        fallbackText = this.getOfflineAnswer(rawMsg, groundingEvidence, history, isBis);
       }
 
       if (language && language !== 'en') {
@@ -845,47 +1212,55 @@ Source: BIS
       aiAnswer = fallbackText;
     }
 
-    // Step 6: Extract standard mentions
-    const isMatches = aiAnswer.match(/IS\s*[:\-\/]?\s*\d+(?:\s*(?:part|pt|\-)\s*\d+)?(?:\s*[:\-\(]?\s*\d{4})?/gi) || [];
-    const relatedStandards = Array.from(
-      new Set([
-        ...isMatches.map(m => m.toUpperCase().replace(/\s+/g, ' ')),
-        ...groundingEvidence.map(e => e.standard_number)
-      ].slice(0, 4))
-    );
+    // Step 6: Extract standard mentions & citations (BIS queries only)
+    const isMatches = isBis
+      ? (aiAnswer.match(/IS\s*[:\-\/]?\s*\d+(?:\s*(?:part|pt|\-)\s*\d+)?(?:\s*[:\-\(]?\s*\d{4})?/gi) || [])
+      : [];
+    const relatedStandards = isBis
+      ? Array.from(
+          new Set([
+            ...isMatches.map(m => m.toUpperCase().replace(/\s+/g, ' ')),
+            ...groundingEvidence.map(e => e.standard_number)
+          ].slice(0, 4))
+        )
+      : [];
 
-    // Step 7: Extract citations
-    const citations = groundingEvidence.map(e => ({
-      standard_number: e.standard_number,
-      document_title: e.document_title,
-      clause: e.chunk?.clause || 'Clause Ref',
-      section: e.chunk?.section || 'Standards Evidence',
-      page: e.chunk?.page || 1,
-      source_type: 'BIS Official Standard'
-    }));
+    const citations = isBis
+      ? groundingEvidence.map(e => ({
+          standard_number: e.standard_number,
+          document_title: e.document_title,
+          clause: e.chunk?.clause || 'Clause Ref',
+          section: e.chunk?.section || 'Standards Evidence',
+          page: e.chunk?.page || 1,
+          source_type: 'BIS Official Standard'
+        }))
+      : [];
 
-    // Step 8: Suggested follow-ups
-    let suggested_followups = [
-      'Find BIS recognized laboratories near me',
-      'What are the mandatory testing fees on Manakonline?',
-      'How to apply for ISI Mark licence (Form-V)?',
-      'Check Quality Control Order (QCO) deadlines'
-    ];
-
-    if (detected || rawMsg.toLowerCase().includes('kettle')) {
+    // Step 8: Suggested follow-ups (BIS queries only so general chat stays clean like ChatGPT)
+    let suggested_followups = [];
+    if (isBis) {
       suggested_followups = [
-        'Find testing laboratories for IS 302-2-15:2009',
-        'What is the boil-dry endurance test in Clause 19?',
-        'How to apply for ISI Mark on Manakonline portal'
+        'Find BIS recognized laboratories near me',
+        'What are the mandatory testing fees on Manakonline?',
+        'How to apply for ISI Mark licence (Form-V)?',
+        'Check Quality Control Order (QCO) deadlines'
       ];
-    }
 
-    if (language && language !== 'en') {
-      try {
-        suggested_followups = await Promise.all(
-          suggested_followups.map(f => translateText(f, language).catch(() => f))
-        );
-      } catch (e) {}
+      if (detected || rawMsg.toLowerCase().includes('kettle')) {
+        suggested_followups = [
+          'Find testing laboratories for IS 302-2-15:2009',
+          'What is the boil-dry endurance test in Clause 19?',
+          'How to apply for ISI Mark on Manakonline portal'
+        ];
+      }
+
+      if (language && language !== 'en') {
+        try {
+          suggested_followups = await Promise.all(
+            suggested_followups.map(f => translateText(f, language).catch(() => f))
+          );
+        } catch (e) {}
+      }
     }
 
     return {
@@ -897,7 +1272,9 @@ Source: BIS
       suggested_followups,
       confidence: 'HIGH',
       model_used: modelUsed,
-      disclaimer: 'Guidance generated dynamically by BIS Sahayak AI grounded in official Bureau of Indian Standards specifications.'
+      disclaimer: isBis
+        ? 'Guidance generated dynamically by BIS Sahayak AI grounded in official Bureau of Indian Standards specifications.'
+        : 'Generated by BIS AssistX AI Assistant.'
     };
   }
 }

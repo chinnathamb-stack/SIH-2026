@@ -231,7 +231,7 @@ app.post('/api/v1/products/analyze', (req, res) => {
 
   if (matched.length > 0) {
     std = matched[0];
-    labs = findMatchingLabs(std.is_number.split(':')[0]);
+    labs = findMatchingLabs(std.is_number);
   } else {
     // Check extended standards repository
     const extStd = knowledgeEngine.findExtendedStandard(query);
@@ -246,7 +246,7 @@ app.post('/api/v1/products/analyze', (req, res) => {
         requirements: extStd.key_requirements.map((r, i) => ({ name: r, category: "Quality & Safety", mandatory: true, clause: `Clause ${i+1}` })),
         tests: extStd.key_tests.map(t => ({ name: t, standard_ref: extStd.is_number, frequency: "Routine / Batch" }))
       };
-      labs = findMatchingLabs(extStd.is_number.split(' ')[1] || '');
+      labs = findMatchingLabs(extStd.is_number);
     } else {
       // General product fallback
       std = {
@@ -266,8 +266,12 @@ app.post('/api/v1/products/analyze', (req, res) => {
           { name: "Type / Qualification Safety Test", standard_ref: "National Testing Protocol", frequency: "Initial / Annual" }
         ]
       };
-      labs = laboratoriesData.slice(0, 2);
+      labs = laboratoriesData.slice(0, 4);
     }
+  }
+
+  if (!labs || labs.length === 0) {
+    labs = laboratoriesData.slice(0, 4);
   }
 
   res.json({
@@ -318,8 +322,7 @@ app.post('/api/v1/standards/search', (req, res) => {
 
 // 4. GET /api/v1/standards/:is_number
 app.get('/api/v1/standards/:is_number', (req, res) => {
-  const isNumber = decodeURIComponent(req.params.is_number).toLowerCase().trim();
-  const std = standardsData.find(s => s.is_number.toLowerCase().includes(isNumber) || s.id.toLowerCase() === isNumber);
+  const std = bisDb.findStandardByNumber(req.params.is_number);
 
   if (!std) {
     return res.status(404).json({ error: 'Standard not found' });
@@ -330,8 +333,7 @@ app.get('/api/v1/standards/:is_number', (req, res) => {
 
 // 5. GET /api/v1/standards/:is_number/evidence
 app.get('/api/v1/standards/:is_number/evidence', (req, res) => {
-  const isNumber = decodeURIComponent(req.params.is_number).toLowerCase().trim();
-  const std = standardsData.find(s => s.is_number.toLowerCase().includes(isNumber) || s.id.toLowerCase() === isNumber);
+  const std = bisDb.findStandardByNumber(req.params.is_number);
 
   if (!std) {
     return res.status(404).json({ error: 'Standard not found' });
@@ -415,27 +417,7 @@ app.post('/api/v1/compliance/plan', (req, res) => {
 // 7. GET /api/v1/labs/search
 app.get('/api/v1/labs/search', (req, res) => {
   const { query = '', state = '', standard = '' } = req.query;
-  let results = laboratoriesData;
-
-  if (query.trim()) {
-    const q = query.toLowerCase();
-    results = results.filter(l =>
-      l.name.toLowerCase().includes(q) ||
-      l.lab_code.toLowerCase().includes(q) ||
-      (l.category && l.category.toLowerCase().includes(q)) ||
-      l.district.toLowerCase().includes(q) ||
-      l.state.toLowerCase().includes(q) ||
-      l.scopes.some(s => s.toLowerCase().includes(q))
-    );
-  }
-
-  if (state.trim()) {
-    results = results.filter(l => l.state.toLowerCase().includes(state.toLowerCase()) || l.district.toLowerCase().includes(state.toLowerCase()));
-  }
-
-  if (standard.trim()) {
-    results = results.filter(l => l.scopes.some(s => s.toLowerCase().includes(standard.toLowerCase())));
-  }
+  const results = bisDb.searchLaboratories(query, state, standard);
 
   res.json({
     total: results.length,

@@ -28,6 +28,16 @@ class LaboratoryFinder {
       this.fetchLabs();
     });
 
+    const quickChips = document.getElementById('labQuickChips');
+    if (quickChips) {
+      quickChips.querySelectorAll('[data-lab-query]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          this.searchInput.value = btn.getAttribute('data-lab-query') || '';
+          this.fetchLabs();
+        });
+      });
+    }
+
     window.addEventListener('languageChanged', () => {
       this.renderLabs();
     });
